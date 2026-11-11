@@ -1130,3 +1130,7 @@ html[data-theme] #cfmBg.center .modal, #cfmBg.center .modal{border-radius:30px; 
 .ana-tip::after{content:""; position:absolute; left:var(--ax,50%); bottom:-5px; width:10px; height:10px; background:#0b0b0d; transform:translateX(-50%) rotate(45deg); border-radius:2px}
 @keyframes tipIn{from{opacity:0; transform:translateY(4px) scale(.96)}to{opacity:1; transform:none}}
 @media (prefers-reduced-motion:reduce){.ana-tip{animation:none}}
+/* payment / expense rows: text takes the space it needs, Edit + Delete always sit side by side */
+.prow > div:first-child{flex:1 1 auto; min-width:0; overflow-wrap:anywhere}
+.prow > div:last-child:not(:first-child){display:flex; flex-wrap:nowrap; gap:8px; flex:none; align-items:center}
+.prow .icon-btn{white-space:nowrap}
