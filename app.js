@@ -100,6 +100,7 @@ function cleanCore(d){   // the user's data only (shifts + display prefs)
   (Array.isArray(d.shifts) ? d.shifts : []).slice(0, 50000).forEach(x => { const c = cleanShift(x); if(c && !seen.has(c.id)){ seen.add(c.id); out.shifts.push(c); } });
   const ps = new Set(); out.payments = [];
   (Array.isArray(d.payments) ? d.payments : []).slice(0, 20000).forEach(x => { const c = cleanPayment(x); if(c && !ps.has(c.id)){ ps.add(c.id); out.payments.push(c); } });
+  if(d.payFor && typeof d.payFor === "object"){ const pf = {}; Object.keys(d.payFor).forEach(k => { if(ps.has(k) && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(d.payFor[k]))) pf[k] = String(d.payFor[k]); }); if(Object.keys(pf).length) out.payFor = pf; }
   return out;
 }
 function cleanEvent(e, rate){
@@ -268,6 +269,7 @@ function queueMeta(){ const c=db.sync; if(!c||!c.enabled||!c.url) return; db.out
 function metaPayloads(){
   const core={jobs:db.jobs||[], jobName:db.jobName||"", plans:db.plans||[], daysOff:Object.keys(db.daysOff||{}).sort().slice(-400), wkndPct:db.wkndPct||0, taxPct:db.taxPct||0, mileRate:db.mileRate||0};
   for(const k of ["otWeek","otDay","otPct","holPct","payCycle","payAnchor"]) if(db[k]) core[k]=db[k];
+  if(db.payFor && Object.keys(db.payFor).length) core.payFor=db.payFor;
   if(db.netTrack) core.netTrack=1; if(db.holidays && Object.keys(db.holidays).length) core.holidays=Object.keys(db.holidays).sort().slice(-400);
   const out={core:JSON.stringify(core)}, by={};
   (db.expenses||[]).forEach(x=>{ const y=new Date(x.ts).getFullYear(); (by[y]=by[y]||[]).push(x); });
@@ -293,6 +295,7 @@ function mergeMeta(remote){   // sheet -> phone: add anything missing here, neve
     if(!db.wkndPct && num(core.wkndPct,300)){ db.wkndPct=num(core.wkndPct,300); n++; } if(!db.taxPct && num(core.taxPct,60)){ db.taxPct=num(core.taxPct,60); n++; } if(!db.mileRate && num(core.mileRate,10)){ db.mileRate=num(core.mileRate,10); n++; }
     for(const [k,max] of [["otWeek",168],["otDay",24],["otPct",300],["holPct",300]]) if(!db[k] && num(core[k],max)){ db[k]=num(core[k],max); n++; }
     if(!db.payCycle && ["weekly","biweekly","monthly"].includes(core.payCycle)){ db.payCycle=core.payCycle; n++; } if(!db.payAnchor && typeof core.payAnchor==="string" && DAY_RE.test(core.payAnchor)){ db.payAnchor=core.payAnchor; n++; }
+    if(core.payFor && typeof core.payFor==="object"){ const have=new Set(pays().map(p=>p.id)); Object.keys(core.payFor).forEach(k=>{ if(have.has(k) && !(db.payFor&&db.payFor[k]) && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(core.payFor[k]))){ (db.payFor=db.payFor||{})[k]=String(core.payFor[k]); n++; } }); }
     if(!db.netTrack && core.netTrack){ db.netTrack=1; n++; }
     (Array.isArray(core.holidays)?core.holidays:[]).slice(0,400).forEach(k=>{ if(DAY_RE.test(String(k)) && !(db.holidays&&db.holidays[k])){ (db.holidays=db.holidays||{})[k]=1; n++; } });
     if(!db.jobName){ const jn=cleanText(core.jobName,24); if(jn){ db.jobName=jn; n++; } }
@@ -622,15 +625,33 @@ function stackedChart(cv, items, solo){
     if(v>0){ if(it.w>0.004) wh=Math.max(wh,20); if(hasT) th=Math.max(th,18); }
     const topY=H-padB-(wh+th);
     const g=ctx.createLinearGradient(0,H-padB-wh,0,H-padB); g.addColorStop(0,"#4fcf93"); g.addColorStop(1,"#1fa971");
+    const hasP=it.p!=null && it.p>0.004 && it.w>0.004, pFull=hasP && it.p>=it.w-0.004;
+    let ph=0; if(hasP){ ph=pFull?wh:Math.min(wh-8,Math.max(8,wh*(it.p/it.w))); }
+    if(hasP && !pFull && wh<24){ wh=24; ph=Math.min(ph,16); }
+    const uh=wh-ph, gb=ctx.createLinearGradient(0,H-padB-ph,0,H-padB); gb.addColorStop(0,"#7fb0ff"); gb.addColorStop(1,"#4f8bff");
     ctx.fillStyle=v>0?g:"rgba(128,138,155,.35)"; ctx.beginPath(); ctx.roundRect(x-bw/2, H-padB-wh, bw, wh, th>0?[0,0,6,6]:6); ctx.fill();
+    if(ph>0){ ctx.fillStyle=gb; ctx.beginPath(); ctx.roundRect(x-bw/2, H-padB-ph, bw, ph, pFull?(th>0?[0,0,6,6]:6):[0,0,6,6]); ctx.fill(); if(!pFull){ ctx.fillStyle="rgba(0,0,0,.18)"; ctx.fillRect(x-bw/2, H-padB-ph-0.5, bw, 1); } }
     if(th>0){ ctx.fillStyle="#f06aa8"; ctx.beginPath(); ctx.roundRect(x-bw/2, topY, bw, th, [6,6,0,0]); ctx.fill(); }
     ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.font="700 10.5px "+f; ctx.fillStyle="#fff";
-    if(!solo && it.w>0.004 && wh>=18) ctx.fillText("$"+Math.round(it.w), x, H-padB-wh/2);
+    if(!solo && hasP){ if(ph>=16) ctx.fillText("$"+Math.round(it.p), x, H-padB-ph/2); if(!pFull && uh>=16) ctx.fillText("$"+Math.round(it.w-it.p), x, H-padB-ph-uh/2); }
+    else if(!solo && it.w>0.004 && wh>=18) ctx.fillText("$"+Math.round(it.w), x, H-padB-wh/2);
     if(!solo && hasT && th>=16) ctx.fillText("$"+Math.round(it.t), x, topY+th/2);
     ctx.textBaseline="alphabetic"; ctx.fillStyle=colMuted; ctx.font="11px "+f; ctx.fillText(it.label, x, H-10);
     if(v>0){ ctx.fillStyle=colInk; ctx.font="700 12px "+f; ctx.fillText("$"+Math.round(v), x, topY-6); }
   });
   return {padL, cw, n};
+}
+// which month's wages each payment settles: the month you picked when logging it first, anything left over (or any payment with no month picked) goes to the oldest unpaid month
+function paidByMonth(keys){
+  const cap={}; S().forEach(x=>{ if(x.end){ const k=monthKey(x.start); cap[k]=(cap[k]||0)+pay(x); } });
+  const paid={}, left=[]; Object.keys(cap).forEach(k=>paid[k]=0);
+  const list=pays().filter(p=>payOk(p,jobFilter)).sort((a,b)=>a.ts-b.ts);
+  list.forEach(p=>{ let amt=credit(p); const f=db.payFor&&db.payFor[p.id];
+    if(f && cap[f]!==undefined){ const t=Math.min(amt,Math.max(0,cap[f]-paid[f])); paid[f]+=t; amt-=t; }
+    if(amt>0.004) left.push(amt); });
+  const order=Object.keys(cap).sort();
+  left.forEach(a=>{ for(const k of order){ if(a<=0.004) break; const t=Math.min(a,Math.max(0,cap[k]-paid[k])); paid[k]+=t; a-=t; } });
+  return paid;
 }
 function drawChart(){
   const now=new Date(), keys=[];
@@ -640,7 +661,8 @@ function drawChart(){
   $("monRange").textContent=monthLabel(keys[0])+" \u2013 "+monthLabel(keys[5]);
   const first=firstShiftTs(), fk=Number.isFinite(first)?monthKey(first):null;
   $("monNext").disabled=monOff>=0; $("monPrev").disabled=!fk || fk>=keys[0];
-  monGeom=Object.assign({keys}, stackedChart($("chart"), keys.map(k=>{ const [mn,yr]=monthLabel(k).split(" "); return {label:mn+(k.endsWith("-01")?" \u2019"+yr.slice(2):""), w:sums[k], t:tipS[k]}; })));
+  const pm=paidByMonth(keys);
+  monGeom=Object.assign({keys}, stackedChart($("chart"), keys.map(k=>{ const [mn,yr]=monthLabel(k).split(" "); return {label:mn+(k.endsWith("-01")?" \u2019"+yr.slice(2):""), w:sums[k], t:tipS[k], p:Math.min(sums[k],pm[k]||0)}; })));
 }
 // drill-down pop-up: months -> weeks of a month -> seven days of a week; mode = all | wages | tips
 let dr={mode:"all",level:1,floor:1,mk:null,wk:null,off:0}, drGeom=null;
@@ -1838,7 +1860,7 @@ $("csvBtn").onclick=()=>{
   });
   download("workclock.csv",csv,"text/csv");
 };
-$("jsonBtn").onclick=()=>{ db.lastBackup=Date.now(); save(); updateNudge(); }; $("jsonBtn").addEventListener("click",()=>download("workclock-backup.json",JSON.stringify({rate:db.rate, theme:db.theme, anaPeriod:db.anaPeriod, payday:db.payday, breakMin:db.breakMin, breakAfter:db.breakAfter, shifts:db.shifts, payments:db.payments||[], jobs:db.jobs, jobName:db.jobName, wkndPct:db.wkndPct, taxPct:db.taxPct, mileRate:db.mileRate, otWeek:db.otWeek, otDay:db.otDay, otPct:db.otPct, holPct:db.holPct, holidays:db.holidays, netTrack:db.netTrack, payCycle:db.payCycle, payAnchor:db.payAnchor, plans:db.plans, daysOff:db.daysOff, expenses:db.expenses},null,2),"application/json"));  // never includes sync URL/secret
+$("jsonBtn").onclick=()=>{ db.lastBackup=Date.now(); save(); updateNudge(); }; $("jsonBtn").addEventListener("click",()=>download("workclock-backup.json",JSON.stringify({rate:db.rate, theme:db.theme, anaPeriod:db.anaPeriod, payday:db.payday, breakMin:db.breakMin, breakAfter:db.breakAfter, shifts:db.shifts, payments:db.payments||[], payFor:db.payFor, jobs:db.jobs, jobName:db.jobName, wkndPct:db.wkndPct, taxPct:db.taxPct, mileRate:db.mileRate, otWeek:db.otWeek, otDay:db.otDay, otPct:db.otPct, holPct:db.holPct, holidays:db.holidays, netTrack:db.netTrack, payCycle:db.payCycle, payAnchor:db.payAnchor, plans:db.plans, daysOff:db.daysOff, expenses:db.expenses},null,2),"application/json"));  // never includes sync URL/secret
 $("importBtn").onclick=()=>$("importFile").click();
 $("importFile").addEventListener("change",e=>{
   const f=e.target.files[0]; if(!f) return;
@@ -2016,7 +2038,7 @@ async function autoSync(){ const c=syncCfg(); if(!c.enabled||!c.url||!navigator.
   progFinish(); updateSyncStatus(); }
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden) autoSync(); });
 // app updates without deleting the app
-const APP_VERSION="2026.11.10.67";
+const APP_VERSION="2026.12.04.68";
 $("appVer").textContent=APP_VERSION;
 $("updateBtn").onclick=async()=>{ $("updateBtn").textContent="Updating…";
   try{ const regs=await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r=>r.unregister()));
@@ -2257,8 +2279,8 @@ function renderPay(){
     r.className="prow"; m.textContent=money(p.amount); n.textContent=fmtDate(p.ts)+(hasJobs()?" \u00b7 "+jobName(p.job):"")+(p.note?" \u00b7 "+p.note:"");
     a.appendChild(m); a.appendChild(document.createElement("br")); a.appendChild(n);
     e.className="icon-btn"; e.textContent="Edit"; e.onclick=()=>openPay(p); d.className="icon-btn danger"; d.textContent="Delete";
-    d.onclick=async()=>{ if(!await askConfirm("Delete this payment?", money(p.amount)+" · "+fmtDate(p.ts)+(p.note?" · "+p.note:"")+". You can undo right after.", "Delete", true)) return; db.payments=pays().filter(x=>x.id!==p.id); save(); render(); queueSync({action:"pdelete", id:p.id});
-      showUndo("Payment deleted.", ()=>{ pays().push(p); save(); render(); queueSync({action:"pupsert", payment:payPayload(p)}); }); };
+    d.onclick=async()=>{ if(!await askConfirm("Delete this payment?", money(p.amount)+" · "+fmtDate(p.ts)+(p.note?" · "+p.note:"")+". You can undo right after.", "Delete", true)) return; db.payments=pays().filter(x=>x.id!==p.id); const pfKeep=db.payFor&&db.payFor[p.id]; if(pfKeep){ delete db.payFor[p.id]; if(!Object.keys(db.payFor).length) delete db.payFor; queueMeta(); } save(); render(); queueSync({action:"pdelete", id:p.id});
+      showUndo("Payment deleted.", ()=>{ pays().push(p); if(pfKeep){ (db.payFor=db.payFor||{})[p.id]=pfKeep; queueMeta(); } save(); render(); queueSync({action:"pupsert", payment:payPayload(p)}); }); };
     b.appendChild(e); b.appendChild(d); r.appendChild(a); r.appendChild(b); lb.appendChild(r); });
   renderPayExtras(done, P, recv);
 }
@@ -2293,6 +2315,10 @@ function renderPayExtras(done, P, recv){
 let payEditing=null;
 function openPay(p){
   payEditing=p?p.id:null; $("payTitle").textContent=p?"Edit payment":"Log payment";
+  { const sel=$("payFor"); sel.innerHTML=""; const o0=document.createElement("option"); o0.value=""; o0.textContent="Oldest unpaid month first"; sel.appendChild(o0);
+    const f0=firstShiftTs(), now=new Date(), a=Number.isFinite(f0)?new Date(f0):now, keys=[]; for(let d=new Date(a.getFullYear(),a.getMonth(),1); d<=now; d.setMonth(d.getMonth()+1)) keys.push(monthKey(d.getTime()));
+    const cur=p&&db.payFor&&db.payFor[p.id]; if(cur && !keys.includes(cur)) keys.push(cur);
+    keys.sort().reverse().forEach(k=>{ const o=document.createElement("option"); o.value=k; o.textContent=monthLabel(k); sel.appendChild(o); }); sel.value=cur||""; }
   $("payAmt").value=p?p.amount:""; $("payGrossF").hidden=!db.netTrack; $("payGross").value=(p&&p.gross!=null)?p.gross:""; $("payDate").value=dayKey(p?p.ts:Date.now()); $("payNote").value=p?p.note:"";
   { const on=hasJobs(); $("payJobF").hidden=!on; if(on){ const sel=$("payJobSel"); sel.innerHTML=""; const add=(v,t)=>{ const o=document.createElement("option"); o.value=v; o.textContent=t; sel.appendChild(o); };
       add("",jobName("")); (db.jobs||[]).forEach(j=>{ if(!j.left || (p&&p.job===j.id)) add(j.id,j.name+(j.left?" (left)":"")); });
@@ -2312,6 +2338,7 @@ $("paySave").onclick=()=>{
   const gv=db.netTrack&&$("payGross").value!==""?parseFloat($("payGross").value):undefined; if(gv!==undefined&&!(gv>=amt)){ alert("Gross wages can't be less than what you received."); return; }
   const c=cleanPayment({id:payEditing||uid(), ts, amount:amt, note, gross:gv, job:hasJobs()?$("payJobSel").value:""}); if(!c){ alert("That payment doesn't look right."); return; }
   if(payEditing){ const i=pays().findIndex(x=>x.id===payEditing); if(i>=0) db.payments[i]=c; else pays().push(c); } else pays().push(c);
+  { const pf=$("payFor").value; db.payFor=db.payFor||{}; const before=db.payFor[c.id]||""; if(pf) db.payFor[c.id]=pf; else delete db.payFor[c.id]; if(!Object.keys(db.payFor).length) delete db.payFor; if(before!==pf) queueMeta(); }
   save(); closePay(); render(); queueSync({action:"pupsert", payment:payPayload(c)});
 };
 

@@ -134,7 +134,7 @@
   </div>
 
 <div class="card" style="margin-top:12px">
-    <div class="card-head"><span class="t">Monthly earnings</span><span class="mon-key"><i class="kw"></i>Wages <i class="kt"></i>Tips</span></div>
+    <div class="card-head"><span class="t">Monthly earnings</span><span class="mon-key"><i class="kp"></i>Paid <i class="kw"></i>Unpaid <i class="kt"></i>Tips</span></div>
     <div class="ana-nav"><button id="monPrev" aria-label="Earlier months">‹</button><span id="monRange"></span><button id="monNext" aria-label="Later months">›</button></div>
     <canvas id="chart" width="600" height="340"></canvas>
     <div class="mon-hint">Tap a month for its week-by-week breakdown</div>
@@ -528,6 +528,7 @@
     <div class="field"><label>Amount received</label><input type="number" id="payAmt" inputmode="decimal" min="0" max="10000000" step="0.01" placeholder="0.00"></div>
     <div class="field" id="payGrossF" hidden><label>Gross wages this payment covers (optional)</label><input type="number" id="payGross" inputmode="decimal" min="0" max="10000000" step="0.01" placeholder="Same as above if left empty"></div>
     <button type="button" class="link" id="payFill" style="margin:-6px 0 10px">Use the amount still owed</button>
+    <div class="field"><label>Which month's work is this for?</label><select id="payFor"></select></div>
     <div class="field"><label>Date</label><input type="date" id="payDate"></div>
     <div class="field"><label>Note (optional)</label><input type="text" id="payNote" maxlength="60" placeholder="e.g. cash, Zelle, week 2"></div>
     <div class="btn-row">
