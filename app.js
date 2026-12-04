@@ -642,10 +642,10 @@ function stackedChart(cv, items, solo){
   return {padL, cw, n};
 }
 // which month's wages each payment settles: the month you picked when logging it first, anything left over (or any payment with no month picked) goes to the oldest unpaid month
-function paidByMonth(keys){
-  const cap={}; S().forEach(x=>{ if(x.end){ const k=monthKey(x.start); cap[k]=(cap[k]||0)+pay(x); } });
+function paidByMonth(f){ f=f||jobFilter;
+  const cap={}; db.shifts.forEach(x=>{ if(x.end && jobOk(x,f)){ const k=monthKey(x.start); cap[k]=(cap[k]||0)+pay(x); } });
   const paid={}, left=[]; Object.keys(cap).forEach(k=>paid[k]=0);
-  const list=pays().filter(p=>payOk(p,jobFilter)).sort((a,b)=>a.ts-b.ts);
+  const list=pays().filter(p=>payOk(p,f)).sort((a,b)=>a.ts-b.ts);
   list.forEach(p=>{ let amt=credit(p); const f=db.payFor&&db.payFor[p.id];
     if(f && cap[f]!==undefined){ const t=Math.min(amt,Math.max(0,cap[f]-paid[f])); paid[f]+=t; amt-=t; }
     if(amt>0.004) left.push(amt); });
@@ -661,7 +661,7 @@ function drawChart(){
   $("monRange").textContent=monthLabel(keys[0])+" \u2013 "+monthLabel(keys[5]);
   const first=firstShiftTs(), fk=Number.isFinite(first)?monthKey(first):null;
   $("monNext").disabled=monOff>=0; $("monPrev").disabled=!fk || fk>=keys[0];
-  const pm=paidByMonth(keys);
+  const pm=paidByMonth();
   monGeom=Object.assign({keys}, stackedChart($("chart"), keys.map(k=>{ const [mn,yr]=monthLabel(k).split(" "); return {label:mn+(k.endsWith("-01")?" \u2019"+yr.slice(2):""), w:sums[k], t:tipS[k], p:Math.min(sums[k],pm[k]||0)}; })));
 }
 // drill-down pop-up: months -> weeks of a month -> seven days of a week; mode = all | wages | tips
@@ -2038,7 +2038,7 @@ async function autoSync(){ const c=syncCfg(); if(!c.enabled||!c.url||!navigator.
   progFinish(); updateSyncStatus(); }
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden) autoSync(); });
 // app updates without deleting the app
-const APP_VERSION="2026.12.04.68";
+const APP_VERSION="2026.12.04.69";
 $("appVer").textContent=APP_VERSION;
 $("updateBtn").onclick=async()=>{ $("updateBtn").textContent="Updating…";
   try{ const regs=await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r=>r.unregister()));
@@ -2259,16 +2259,16 @@ function renderPay(){
   if(sh<-0.004) $("payMBal").textContent=money(-sh);
   $("payMBal").className="val "+(sh>0.004?"bad":"good");
   // month by month, with a running balance (late payments for last month's work are handled naturally)
-  const M={}; const slot=k=>M[k]||(M[k]={e:0,r:0});
-  done.forEach(s=>{ slot(monthKey(s.start)).e+=pay(s); }); P.forEach(p=>{ slot(monthKey(p.ts)).r+=credit(p); });
-  const keys=Object.keys(M).sort(); let run=0; const rows=keys.map(k=>{ run+=M[k].e-M[k].r; return {k, e:M[k].e, r:M[k].r, bal:Math.round(run*100)/100}; }).reverse();
+  const M={}; done.forEach(s=>{ const k=monthKey(s.start); M[k]=(M[k]||0)+pay(s); });
+  const PM=paidByMonth(payJob);   // what has been paid against each month's wages
+  const rows=Object.keys(M).sort().reverse().map(k=>{ const e=Math.round(M[k]*100)/100, r=Math.round(Math.min(e,PM[k]||0)*100)/100; return {k, e, r, bal:Math.round((e-r)*100)/100}; });
   const box=$("payMonths"); box.textContent="";
   if(!rows.length){ const d=document.createElement("div"); d.className="empty"; d.textContent="Nothing yet."; box.appendChild(d); }
   rows.forEach(x=>{
     const r=document.createElement("div"), a=document.createElement("div"), b=document.createElement("div"), t=document.createElement("b"), s=document.createElement("small"), c=document.createElement("span");
-    r.className="prow"; t.textContent=monthLabel(x.k); s.textContent="earned "+money(x.e)+" \u00b7 received "+money(x.r);
+    r.className="prow"; t.textContent=monthLabel(x.k); s.textContent="earned "+money(x.e)+" \u00b7 paid "+money(x.r);
     a.appendChild(t); a.appendChild(document.createElement("br")); a.appendChild(s);
-    c.className="chip2 "+(x.bal>0.004?"bad":"good"); c.textContent = x.bal>0.004 ? "Total owed "+money(x.bal) : x.bal<-0.004 ? "Ahead "+money(-x.bal) : "Paid \u2713";
+    c.className="chip2 "+(x.bal>0.004?"bad":"good"); c.textContent = x.bal>0.004 ? "Still owed "+money(x.bal) : "Paid \u2713";
     b.appendChild(c); r.appendChild(a); r.appendChild(b); box.appendChild(r); });
   // payments list
   const lb=$("payList"); lb.textContent="";
