@@ -2092,7 +2092,7 @@ async function autoSync(){ const c=syncCfg(); if(!c.enabled||!c.url||!navigator.
   progFinish(); updateSyncStatus(); }
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden) autoSync(); });
 // app updates without deleting the app
-const APP_VERSION="2026.12.06.70";
+const APP_VERSION="2026.12.06.71";
 $("appVer").textContent=APP_VERSION;
 $("updateBtn").onclick=async()=>{ $("updateBtn").textContent="Updating…";
   try{ const regs=await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r=>r.unregister()));
@@ -2410,14 +2410,15 @@ function buildStatement(fromTs, toTs, jf){
   const earnedTo=done.filter(s=>s.start<=toTs).reduce((a,s)=>a+pay(s),0);
   const paidTo=pays().filter(p=>payOk(p,jf) && p.ts<=toTs).reduce((a,p)=>a+credit(p),0);
   const payIn=pays().filter(p=>payOk(p,jf) && p.ts>=fromTs && p.ts<=toTs).sort((a,b)=>a.ts-b.ts);
-  return {inR, hours, wages, earnedTo, paidTo, owed:Math.round((earnedTo-paidTo)*100)/100, payIn, fromTs, toTs, jf, jobLabel:(hasJobs()&&jf!=="all")?jobName(jf==="main"?"":jf):""};
+  const forg=(jf==="all"||!hasJobs())?Object.keys(db.settled||{}).reduce((a,k)=>a+(done.some(s=>s.start<=toTs && monthKey(s.start)===k)?db.settled[k]:0),0):0;
+  return {inR, hours, wages, earnedTo, paidTo, forg, owed:Math.round((earnedTo-paidTo-forg)*100)/100, payIn, fromTs, toTs, jf, jobLabel:(hasJobs()&&jf!=="all")?jobName(jf==="main"?"":jf):""};
 }
 function statementText(S){
   const L=["Pay statement"+(S.jobLabel?" \u2013 "+S.jobLabel:"")+" "+fmtDate(S.fromTs)+" to "+fmtDate(S.toTs), ""];
   S.inR.forEach(s=>L.push(fmtDate(s.start)+"  "+fmtTime(s.start)+" - "+fmtTime(s.end)+"  "+hrs(s).toFixed(2)+"h @ "+money(rateOf(s))+"  "+money(pay(s))));
   L.push("", "Hours: "+S.hours.toFixed(2), "Wages: "+money(S.wages));
   if(S.payIn.length){ L.push("", "Payments received:"); S.payIn.forEach(p=>L.push(fmtDate(p.ts)+"  "+money(credit(p))+(db.netTrack&&p.gross!=null?" (take-home "+money(p.amount)+")":"")+(p.note?"  "+p.note:""))); }
-  L.push("", "Wages earned through "+fmtDate(S.toTs)+": "+money(S.earnedTo), "Paid through "+fmtDate(S.toTs)+": "+money(S.paidTo), S.owed>0.004?"Balance owed: "+money(S.owed):S.owed<-0.004?"Paid ahead: "+money(-S.owed):"Balance: paid in full");
+  L.push("", "Wages earned through "+fmtDate(S.toTs)+": "+money(S.earnedTo), "Paid through "+fmtDate(S.toTs)+": "+money(S.paidTo),...(S.forg>0.004?["Settled by agreement: "+money(S.forg)]:[]), S.owed>0.004?"Balance owed: "+money(S.owed):S.owed<-0.004?"Paid ahead: "+money(-S.owed):"Balance: paid in full");
   return L.join("\n");
 }
 let stmtText="";
@@ -2435,7 +2436,7 @@ function showStatement(S){
   sum("Hours",S.hours.toFixed(2)); sum("Wages",money(S.wages));
   if(S.payIn.length){ pg.appendChild(el("h2","Payments received")); S.payIn.forEach(p=>sum(fmtDate(p.ts)+(db.netTrack&&p.gross!=null?" \u00b7 take-home "+money(p.amount):"")+(p.note?" \u00b7 "+p.note:""),money(credit(p)))); }
   pg.appendChild(el("h2","Balance as of "+fmtDate(S.toTs)));
-  sum("Wages earned (all shifts through this date)",money(S.earnedTo)); sum("Paid (all payments through this date)",money(S.paidTo));
+  sum("Wages earned (all shifts through this date)",money(S.earnedTo)); sum("Paid (all payments through this date)",money(S.paidTo)); if(S.forg>0.004) sum("Settled by agreement",money(S.forg));
   sum(S.owed>0.004?"Balance owed":S.owed<-0.004?"Paid ahead":"Balance", S.owed>0.004?money(S.owed):S.owed<-0.004?money(-S.owed):"Paid in full \u2713", true);
   $("stmt").hidden=false; document.body.classList.add("stmt-open");
 }
@@ -2457,6 +2458,7 @@ $("stmtGo").onclick=()=>{
 };
 $("stmtClose").onclick=closeStmt;
 $("stmtPrint").onclick=()=>window.print();
+$("stmtShare").onclick=async()=>{ try{ if(navigator.share) await navigator.share({title:"Pay statement",text:stmtText}); else $("stmtCopy").click(); }catch(_){} };
 $("stmtCopy").onclick=async()=>{ try{ await navigator.clipboard.writeText(stmtText); $("stmtCopy").textContent="Copied \u2713"; setTimeout(()=>$("stmtCopy").textContent="Copy text",1500); }catch(_){ alert("Couldn't copy. Use Print / PDF instead."); } };
 sheetDrag($("stmtBg"), ()=>$("stmtBg").classList.remove("open"));
 
