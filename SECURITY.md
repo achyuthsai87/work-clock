@@ -38,11 +38,20 @@ Anyone who can push to this repo can change the code your phone runs. Protect it
 3. Keep your Apps Script **SECRET** long and random, and never paste it into the repo or share screenshots of it.
 4. Lock your phone with a passcode / Face ID. Anyone who can unlock the phone can open any app on it.
 
-## Checked on 2026-12-06 (v.69)
-- Re-tested with hostile text (script tags, event handlers, quotes) in your name, job names, notes, payment notes, month tags, plan fields and expenses across every screen: nothing runs, and invalid month tags and plan fields are dropped on load.
-- New in this stretch and covered: payment month tags (`payFor`) are format-checked and only kept for payments that exist; planned-shift `skip`/`until`/start-date fields are format-checked; the analytics bar pop-up and new Home/Analytics cards write numbers with `textContent`.
-- The safety copy of your data (IndexedDB, same app origin) holds exactly what `localStorage` holds, so it has the same protection; no other site can read it.
-- Content-Security-Policy unchanged: no inline scripts, no `eval`, only your own origin plus Google Apps Script for sync. No third-party code or libraries, so nothing to patch. No secrets in the repo.
+## Owner review, December 2026 (v.69)
+Sai asked for a security review of everything added since the last one, and set these as the bar for it:
+- **Hostile text must never run.** Script tags, event handlers and odd quotes in a name, job name, shift note,
+  payment note, month tag, planned shift or expense must show as plain text on every screen, and execute nothing.
+- **Bad data gets dropped, not trusted.** A payment's month tag (`payFor`) must be a real `YYYY-MM` and belong to a payment
+  that exists. Planned-shift fields (`skip`, `until`, start date) must be real dates, or they are discarded on load.
+- **New screens write text, never HTML.** The Earned and Hours cards, the analytics bar pop-up and the paid/unpaid chart use
+  text only, never HTML built from your data.
+- **The safety copy must be no weaker than the main one.** The second copy of your data (IndexedDB, same app origin) holds exactly
+  what `localStorage` holds, is readable only by this app, and restores automatically if the main copy is ever wiped.
+- **No new third-party code, ever.** The Content-Security-Policy stays as is: no inline scripts, no `eval`, only this site plus
+  Google Apps Script for sync. No libraries to patch, and no secrets in the repo.
+
+Result: all of the above held. No changes to Apps Script were needed.
 
 ## Limits (honest)
 - A web app can't read other apps or "hack" your phone: iOS sandboxes it. Risks are to *this app's data*.
