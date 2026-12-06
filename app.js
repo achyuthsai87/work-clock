@@ -145,7 +145,7 @@ function cleanLocal(d){  // everything persisted on this device, incl. sync + lo
   if(d && Array.isArray(d.punchSeen)) out.punchSeen = d.punchSeen.map(String).filter(x => ID_RE.test(x)).slice(-80);
   out.outbox = (d && Array.isArray(d.outbox) ? d.outbox : []).slice(0, 5000).map(e => cleanEvent(e, out.rate)).filter(Boolean);
   if(d && Number.isFinite(Number(d.lastSync))) out.lastSync = Number(d.lastSync);
-  for(const k of ["lastBackup","nudgeAt"]) if(d && Number.isFinite(Number(d[k])) && Number(d[k])>0) out[k] = Number(d[k]);
+  for(const k of ["lastBackup","nudgeAt","wkSeen"]) if(d && Number.isFinite(Number(d[k])) && Number(d[k])>0) out[k] = Number(d[k]);
   if(d && d.lock && typeof d.lock.cred === "string" && /^[A-Za-z0-9_-]{8,2048}$/.test(d.lock.cred)) out.lock = {cred: d.lock.cred};
   return out;
 }
@@ -350,10 +350,10 @@ function tickFs(){ const o=openShift(); if(!o){ hideFs(); return; } const el=Mat
 // Nudge to back up when history isn't saved anywhere else
 function updateNudge(){ const el=$("backupNudge"); if(!el) return; const DAY=864e5, now=Date.now(), c=db.sync;
   const synced=c && c.enabled && c.url && db.lastSync && now-db.lastSync<14*DAY;
-  const need=db.shifts.filter(s=>s.end).length>=3 && !synced && now-(db.lastBackup||0)>21*DAY && now-(db.nudgeAt||0)>7*DAY;
+  const need=db.shifts.filter(s=>s.end).length>=3 && !synced && (now-(db.lastBackup||0)>7*DAY || (pays().some(p=>p.ts>(db.lastBackup||0)) && now-(db.lastBackup||0)>DAY)) && now-(db.nudgeAt||0)>3*DAY;
   el.hidden=!need; }
 function render(){
-  try{ updCopyY(); }catch(_){}
+  try{ updCopyY(); weekCard(); }catch(_){}
   if(typeof updateAvatar==="function") try{ updateAvatar(); }catch(e){}
   applyPlan();
   if(!openShift()) hideFs();
@@ -1485,14 +1485,15 @@ $("tipSave").onclick=()=>{
 let undoFn=null, undoTimer=null;
 let cfmResolve=null;
 let cfmLock=false;
-function askConfirm(title,msg,yesLabel,danger,noLabel,center){
+let cfmTipVal=0;
+function askConfirm(title,msg,yesLabel,danger,noLabel,center,tipField){
   return new Promise(res=>{
     if(cfmResolve) cfmResolve(false);
-    cfmResolve=res; $("cfmTitle").textContent=title; $("cfmMsg").textContent=msg||""; $("cfmYes").textContent=yesLabel||"Confirm"; $("cfmNo").textContent=noLabel||"Cancel"; cfmLock=!!noLabel&&!center;
+    cfmResolve=res; $("cfmTitle").textContent=title; $("cfmMsg").textContent=msg||""; $("cfmYes").textContent=yesLabel||"Confirm"; $("cfmNo").textContent=noLabel||"Cancel"; cfmLock=!!noLabel&&!center; $("cfmTipF").hidden=!tipField; $("cfmTip").value=""; cfmTipVal=0;
     $("cfmYes").classList.toggle("danger-btn",!!danger); $("cfmBg").classList.toggle("center",!!center); $("cfmBg").classList.add("open"); setTimeout(()=>{ try{ $("cfmNo").focus(); }catch(e){} },60); });
 }
 function cfmDone(v){ $("cfmBg").classList.remove("open"); const r=cfmResolve; cfmResolve=null; if(r) r(v); }
-$("cfmYes").onclick=()=>cfmDone(true); $("cfmNo").onclick=()=>cfmDone(false);
+$("cfmYes").onclick=()=>{ const v=Math.round(parseFloat($("cfmTip").value)*100)/100; cfmTipVal=(!$("cfmTipF").hidden && v>0 && v<=100000)?v:0; cfmDone(true); }; $("cfmNo").onclick=()=>cfmDone(false);
 $("cfmBg").addEventListener("click",e=>{ if(e.target===$("cfmBg") && !cfmLock) cfmDone(false); });
 document.addEventListener("keydown",e=>{ if(e.key==="Escape" && cfmResolve) cfmDone(false); });
 function hideUndo(){ const b=$("undoBar"); clearTimeout(undoTimer); undoFn=null; if(b.hidden) return; b.classList.add("out"); setTimeout(()=>{ if(!undoFn){ b.hidden=true; } b.classList.remove("out"); b.style.transform=""; b.style.opacity=""; },220); }
@@ -1605,6 +1606,17 @@ function copyYTarget(){ const t0=new Date(); t0.setHours(0,0,0,0); const tk=dayK
   if(openShift() || db.shifts.some(s=>dayKey(s.start)===tk)) return null;
   const y=new Date(t0); y.setDate(y.getDate()-1); const yk=dayKey(y.getTime());
   return db.shifts.filter(s=>s.end && dayKey(s.start)===yk && jobOk(s,homeJob)).sort((a,b)=>a.start-b.start)[0]||null; }
+function weekCard(){ const el=$("wkCard"); if(!el) return; const w0=startOfWeek(Date.now()), p0=startOfWeek(w0-43200000), pp0=startOfWeek(p0-43200000), key=w0;
+  const inW=(a,b)=>db.shifts.filter(s=>s.end && jobOk(s,homeJob) && s.start>=a && s.start<b);
+  const L=inW(p0,w0); if(!L.length || db.wkSeen===key){ el.hidden=true; return; }
+  const sum=l=>({h:l.reduce((a,s)=>a+hrs(s),0), w:l.reduce((a,s)=>a+pay(s),0), t:l.reduce((a,s)=>a+tipOf(s),0)}), a=sum(L), b=sum(inW(pp0,p0));
+  const e1=new Date(w0-43200000);
+  $("wkH").textContent="Last week \u00b7 "+fmtDate(p0).replace(/, \d{4}$/,"")+" \u2013 "+fmtDate(e1.getTime()).replace(/, \d{4}$/,"");
+  const box=$("wkStats"); box.textContent="";
+  [["Hours",a.h.toFixed(1)],["Wages",money(a.w)],["Tips",money(a.t)]].forEach(([l,v])=>{ const d=document.createElement("div"), x=document.createElement("div"), y=document.createElement("div"); d.className="stat"; x.className="label"; y.className="val"; x.textContent=l; y.textContent=v; d.appendChild(x); d.appendChild(y); box.appendChild(d); });
+  const dh=a.h-b.h; $("wkSub").textContent=money(a.w+a.t)+" in total"+(b.h>0?" \u00b7 "+(Math.abs(dh)<0.05?"same hours as the week before":Math.abs(dh).toFixed(1)+"h "+(dh>0?"more":"less")+" than the week before"):"");
+  el.hidden=false; }
+$("wkOk").onclick=()=>{ db.wkSeen=startOfWeek(Date.now()); save(); $("wkCard").hidden=true; };
 function updCopyY(){ const b=$("copyYBtn"), s=copyYTarget(); b.hidden=!s; b.previousElementSibling.hidden=!s; }
 $("copyYBtn").onclick=async()=>{ const s=copyYTarget(); if(!s) return; const day=new Date(); const a=new Date(s.start), e=new Date(s.end);
   const ns=new Date(day); ns.setHours(a.getHours(),a.getMinutes(),0,0); const dur=s.end-s.start; const ne=ns.getTime()+dur;
@@ -1714,8 +1726,10 @@ $("clockBtn").onclick=async(ev,skipAsk)=>{
   const open=openShift(), now=Date.now();
   if(open){ const t=planOf(open);
     const early=t && now<t.E-PLAN_SLACK, left=early?brkText(Math.round((t.E-now)/60000)):"";
-    if(!skipAsk && !await askConfirm("Are you sure?", early?"You're about to clock out. Your planned shift ends at "+fmtTime(t.E)+", and there's still "+left+" left.":"You're about to clock out.", "Yes", false, "No", true)) return;
-    return doClock(); }
+    if(!skipAsk && !await askConfirm("Are you sure?", early?"You're about to clock out. Your planned shift ends at "+fmtTime(t.E)+", and there's still "+left+" left.":"You're about to clock out.", "Yes", false, "No", true, true)) return;
+    const tipAdd=cfmTipVal; doClock();
+    if(tipAdd>0){ open.tip=Math.round(((open.tip||0)+tipAdd)*100)/100; save(); render(); queueSync({action:"upsert", shift:shiftPayload(open)}); }
+    return; }
   const t=planOf({start:now, job:db.activeJob});
   if(t && now>t.S+PLAN_SLACK && !db.shifts.some(x=>(x.job||"")===(db.activeJob||"") && x.start>=t.S-2*3600000 && x.start<t.E)){
     const c=await lateAsk(t); if(c==="cancel") return;
@@ -2092,7 +2106,7 @@ async function autoSync(){ const c=syncCfg(); if(!c.enabled||!c.url||!navigator.
   progFinish(); updateSyncStatus(); }
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden) autoSync(); });
 // app updates without deleting the app
-const APP_VERSION="2026.12.06.74";
+const APP_VERSION="2026.12.06.75";
 $("appVer").textContent=APP_VERSION;
 $("updateBtn").onclick=async()=>{ $("updateBtn").textContent="Updating…";
   try{ const regs=await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r=>r.unregister()));
@@ -2461,24 +2475,40 @@ $("stmtGo").onclick=()=>{
 $("stmtClose").onclick=closeStmt;
 // a real PDF file, made right here (iPhone apps can't print), then handed to the share sheet / Files
 function stmtPdf(S){
-  const A=t=>String(t).replace(/[\u2013\u2014]/g,"-").replace(/\u00b7/g,"|").replace(/\u2713/g,"").replace(/[^\x20-\x7e]/g,"");
-  const W=86, R=(l,v)=>{ l=A(l); v=A(v); return l.slice(0,W-v.length-2).padEnd(W-v.length)+v; }, rule="-".repeat(W);
-  const L=[A("PAY STATEMENT"+(S.jobLabel?" - "+S.jobLabel:"")), A(fmtDate(S.fromTs)+" - "+fmtDate(S.toTs)), ""];
-  const row=(a,b,c,d,e,f,g)=>a.padEnd(14)+b.padEnd(10)+c.padEnd(10)+d.padStart(6)+e.padStart(11)+f.padStart(11)+(S.withTips?g.padStart(9):"");
-  L.push(row("Date","In","Out","Hours","Rate","Wages","Tips"), rule);
-  S.inR.forEach(s=>L.push(A(row(fmtDate(s.start),fmtTime(s.start),fmtTime(s.end),hrs(s).toFixed(2),money(rateOf(s))+"/hr",money(pay(s)),tipOf(s)?money(tipOf(s)):"-"))));
-  if(!S.inR.length) L.push("No shifts in this period");
-  L.push(rule, R("Hours",S.hours.toFixed(2)), R("Wages",money(S.wages)));
-  if(S.withTips) L.push(R("Tips",money(S.tips)), R("Wages + tips",money(S.wages+S.tips)));
-  if(S.payIn.length){ L.push("", "PAYMENTS RECEIVED", rule); S.payIn.forEach(p=>L.push(R(fmtDate(p.ts)+(p.note?" | "+p.note:""),money(credit(p))))); }
-  L.push("", "BALANCE AS OF "+A(fmtDate(S.toTs)).toUpperCase(), rule, R("Wages earned (all shifts through this date)",money(S.earnedTo)), R("Paid (all payments through this date)",money(S.paidTo)));
-  if(S.forg>0.004) L.push(R("Settled by agreement",money(S.forg)));
-  L.push(rule, R(S.owed>0.004?"BALANCE OWED":S.owed<-0.004?"PAID AHEAD":"BALANCE", S.owed>0.004?money(S.owed):S.owed<-0.004?money(-S.owed):"Paid in full"));
-  const per=62, pages=[]; for(let i=0;i<L.length;i+=per) pages.push(L.slice(i,i+per));
-  const esc=t=>t.replace(/[\\()]/g,"\\$&"); const objs=[]; const add=t=>objs.push(t)-1;
-  add("<< /Type /Catalog /Pages 2 0 R >>"); add(""); add("<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>");
-  const kids=[]; pages.forEach(pl=>{ let c="BT /F1 9.5 Tf 12 TL 40 752 Td\n"; pl.forEach((t,i)=>{ c+=(i===0&&pl===pages[0]?"/F1 9.5 Tf ":"")+"("+esc(t)+") '\n"; }); c+="ET";
-    const ci=add("<< /Length "+c.length+" >>\nstream\n"+c+"\nendstream"); const pi=add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents "+(ci+1)+" 0 R >>"); kids.push((pi+1)+" 0 R"); });
+  const A=t=>String(t).replace(/[–—]/g,"-").replace(/·/g,"|").replace(/✓/g,"").replace(/[^\x20-\x7e]/g,"");
+  const HW=[278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+  const tw=(t,sz,bold)=>{ let w=0; for(const c of t) w+=(HW[c.charCodeAt(0)-32]||556); return w*sz/1000*(bold?1.06:1); };
+  const esc=t=>A(t).replace(/[\\()]/g,"\\$&"), f2=n=>(Math.round(n*100)/100).toString();
+  const G=[0.12,0.55,0.42], pages=[]; let c=[], y=0; const ML=48, MR=564;
+  const newPage=()=>{ if(c.length) pages.push(c.join("\n")); c=[]; y=744; };
+  const txt=(t,x,yy,sz,bold,col,right)=>{ t=A(t); const xx=right?x-tw(t,sz,bold):x; c.push((col?col.join(" ")+" rg ":"0.1 0.1 0.1 rg ")+"BT /"+(bold?"F2":"F1")+" "+sz+" Tf "+f2(xx)+" "+f2(yy)+" Td ("+esc(t)+") Tj ET"); };
+  const rect=(x,yy,w,h,col)=>c.push(col.join(" ")+" rg "+f2(x)+" "+f2(yy)+" "+f2(w)+" "+f2(h)+" re f");
+  const hl=(yy,col)=>rect(ML,yy,MR-ML,0.6,col||[0.86,0.88,0.9]);
+  const GR=[0.42,0.45,0.5];
+  newPage();
+  txt("Pay statement"+(S.jobLabel?" - "+S.jobLabel:""),ML,y,22,true); y-=20;
+  txt(fmtDate(S.fromTs)+" - "+fmtDate(S.toTs),ML,y,10.5,false,GR); y-=12; rect(ML,y,MR-ML,2,G); y-=26;
+  const cx=S.withTips?{h:304,r:380,w:466,t:MR}:{h:340,r:450,w:MR};
+  const head=()=>{ rect(ML,y-5,MR-ML,19,[0.94,0.95,0.96]); txt("Date",ML+6,y,8.5,true,GR); txt("In",134,y,8.5,true,GR); txt("Out",196,y,8.5,true,GR); txt("Hours",cx.h,y,8.5,true,GR,true); txt("Rate",cx.r,y,8.5,true,GR,true); txt("Wages",cx.w,y,8.5,true,GR,true); if(S.withTips) txt("Tips",cx.t,y,8.5,true,GR,true); y-=22; };
+  head();
+  S.inR.forEach(s=>{ if(y<80){ newPage(); head(); }
+    txt(fmtDate(s.start),ML+6,y,9.5); txt(fmtTime(s.start),134,y,9.5); txt(fmtTime(s.end),196,y,9.5); txt(hrs(s).toFixed(2),cx.h,y,9.5,false,null,true); txt(money(rateOf(s))+"/hr",cx.r,y,9.5,false,null,true); txt(money(pay(s)),cx.w,y,9.5,false,null,true);
+    if(S.withTips) txt(tipOf(s)?money(tipOf(s)):"-",cx.t,y,9.5,false,tipOf(s)?null:GR,true);
+    y-=6; hl(y); y-=16; });
+  if(!S.inR.length){ txt("No shifts in this period",ML+6,y,9.5,false,GR); y-=22; }
+  const need=n=>{ if(y<n){ newPage(); } };
+  const line=(l,v,bold,sz)=>{ need(60); txt(l,ML+6,y,sz||10,bold); txt(v,MR-6,y,sz||10,bold,null,true); y-=19; };
+  y-=6; need(120); line("Hours",S.hours.toFixed(2),true); line("Wages",money(S.wages),true); if(S.withTips){ line("Tips",money(S.tips),true); line("Wages + tips",money(S.wages+S.tips),true); }
+  if(S.payIn.length){ y-=14; need(90); txt("Payments received",ML+6,y,12,true); y-=8; hl(y); y-=17; S.payIn.forEach(p=>{ need(60); txt(fmtDate(p.ts)+(p.note?"  |  "+p.note:""),ML+6,y,10); txt(money(credit(p)),MR-6,y,10,false,null,true); y-=6; hl(y); y-=15; }); }
+  y-=14; need(160); txt("Balance as of "+fmtDate(S.toTs),ML+6,y,12,true); y-=8; hl(y); y-=17;
+  line("Wages earned (all shifts through this date)",money(S.earnedTo)); line("Paid (all payments through this date)",money(S.paidTo)); if(S.forg>0.004) line("Settled by agreement",money(S.forg));
+  y-=2; rect(ML,y-9,MR-ML,28,[0.93,0.97,0.95]); const ow=S.owed;
+  txt(ow>0.004?"Balance owed":ow<-0.004?"Paid ahead":"Balance",ML+10,y,13,true); txt(ow>0.004?money(ow):ow<-0.004?money(-ow):"Paid in full",MR-10,y,13,true,ow>0.004?[0.75,0.2,0.2]:G,true);
+  pages.push(c.join("\n"));
+  const tot=pages.length, stamp="Made with Work Clock on "+fmtDate(Date.now());
+  const objs=[], add=t=>objs.push(t)-1; add("<< /Type /Catalog /Pages 2 0 R >>"); add(""); add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"); add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+  const kids=[]; pages.forEach((p,i)=>{ const ft="0.55 0.58 0.62 rg BT /F1 8 Tf "+ML+" 30 Td ("+esc(stamp)+") Tj ET"+(tot>1?" BT /F1 8 Tf "+(MR-40)+" 30 Td (Page "+(i+1)+" of "+tot+") Tj ET":""); const body=p+"\n"+ft;
+    const ci=add("<< /Length "+body.length+" >>\nstream\n"+body+"\nendstream"); const pi=add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents "+(ci+1)+" 0 R >>"); kids.push((pi+1)+" 0 R"); });
   objs[1]="<< /Type /Pages /Kids ["+kids.join(" ")+"] /Count "+kids.length+" >>";
   let out="%PDF-1.4\n", off=[]; objs.forEach((o,i)=>{ off.push(out.length); out+=(i+1)+" 0 obj\n"+o+"\nendobj\n"; });
   const x=out.length; out+="xref\n0 "+(objs.length+1)+"\n0000000000 65535 f \n"+off.map(o=>String(o).padStart(10,"0")+" 00000 n \n").join("")+"trailer\n<< /Size "+(objs.length+1)+" /Root 1 0 R >>\nstartxref\n"+x+"\n%%EOF";
