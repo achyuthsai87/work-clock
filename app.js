@@ -2092,7 +2092,7 @@ async function autoSync(){ const c=syncCfg(); if(!c.enabled||!c.url||!navigator.
   progFinish(); updateSyncStatus(); }
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden) autoSync(); });
 // app updates without deleting the app
-const APP_VERSION="2026.12.06.73";
+const APP_VERSION="2026.12.06.74";
 $("appVer").textContent=APP_VERSION;
 $("updateBtn").onclick=async()=>{ $("updateBtn").textContent="Updating…";
   try{ const regs=await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r=>r.unregister()));
@@ -2423,9 +2423,9 @@ function statementText(S){
   L.push("", "Wages earned through "+fmtDate(S.toTs)+": "+money(S.earnedTo), "Paid through "+fmtDate(S.toTs)+": "+money(S.paidTo),...(S.forg>0.004?["Settled by agreement: "+money(S.forg)]:[]), S.owed>0.004?"Balance owed: "+money(S.owed):S.owed<-0.004?"Paid ahead: "+money(-S.owed):"Balance: paid in full");
   return L.join("\n");
 }
-let stmtText="";
+let stmtText="", stmtS=null;
 function showStatement(S){
-  stmtText=statementText(S);
+  stmtText=statementText(S); stmtS=S;
   const pg=$("stmtPage"); pg.textContent="";
   const el=(tag,txt,cls)=>{ const e=document.createElement(tag); if(txt!=null) e.textContent=txt; if(cls) e.className=cls; return e; };
   pg.appendChild(el("h1","Pay statement"+(S.jobLabel?" \u2013 "+S.jobLabel:"")));
@@ -2459,9 +2459,35 @@ $("stmtGo").onclick=()=>{
   $("stmtBg").classList.remove("open"); showStatement(buildStatement(a,b,hasJobs()?$("stmtJob").value:"all",$("stmtTips").checked));
 };
 $("stmtClose").onclick=closeStmt;
-$("stmtPrint").onclick=()=>window.print();
+// a real PDF file, made right here (iPhone apps can't print), then handed to the share sheet / Files
+function stmtPdf(S){
+  const A=t=>String(t).replace(/[\u2013\u2014]/g,"-").replace(/\u00b7/g,"|").replace(/\u2713/g,"").replace(/[^\x20-\x7e]/g,"");
+  const W=86, R=(l,v)=>{ l=A(l); v=A(v); return l.slice(0,W-v.length-2).padEnd(W-v.length)+v; }, rule="-".repeat(W);
+  const L=[A("PAY STATEMENT"+(S.jobLabel?" - "+S.jobLabel:"")), A(fmtDate(S.fromTs)+" - "+fmtDate(S.toTs)), ""];
+  const row=(a,b,c,d,e,f,g)=>a.padEnd(14)+b.padEnd(10)+c.padEnd(10)+d.padStart(6)+e.padStart(11)+f.padStart(11)+(S.withTips?g.padStart(9):"");
+  L.push(row("Date","In","Out","Hours","Rate","Wages","Tips"), rule);
+  S.inR.forEach(s=>L.push(A(row(fmtDate(s.start),fmtTime(s.start),fmtTime(s.end),hrs(s).toFixed(2),money(rateOf(s))+"/hr",money(pay(s)),tipOf(s)?money(tipOf(s)):"-"))));
+  if(!S.inR.length) L.push("No shifts in this period");
+  L.push(rule, R("Hours",S.hours.toFixed(2)), R("Wages",money(S.wages)));
+  if(S.withTips) L.push(R("Tips",money(S.tips)), R("Wages + tips",money(S.wages+S.tips)));
+  if(S.payIn.length){ L.push("", "PAYMENTS RECEIVED", rule); S.payIn.forEach(p=>L.push(R(fmtDate(p.ts)+(p.note?" | "+p.note:""),money(credit(p))))); }
+  L.push("", "BALANCE AS OF "+A(fmtDate(S.toTs)).toUpperCase(), rule, R("Wages earned (all shifts through this date)",money(S.earnedTo)), R("Paid (all payments through this date)",money(S.paidTo)));
+  if(S.forg>0.004) L.push(R("Settled by agreement",money(S.forg)));
+  L.push(rule, R(S.owed>0.004?"BALANCE OWED":S.owed<-0.004?"PAID AHEAD":"BALANCE", S.owed>0.004?money(S.owed):S.owed<-0.004?money(-S.owed):"Paid in full"));
+  const per=62, pages=[]; for(let i=0;i<L.length;i+=per) pages.push(L.slice(i,i+per));
+  const esc=t=>t.replace(/[\\()]/g,"\\$&"); const objs=[]; const add=t=>objs.push(t)-1;
+  add("<< /Type /Catalog /Pages 2 0 R >>"); add(""); add("<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>");
+  const kids=[]; pages.forEach(pl=>{ let c="BT /F1 9.5 Tf 12 TL 40 752 Td\n"; pl.forEach((t,i)=>{ c+=(i===0&&pl===pages[0]?"/F1 9.5 Tf ":"")+"("+esc(t)+") '\n"; }); c+="ET";
+    const ci=add("<< /Length "+c.length+" >>\nstream\n"+c+"\nendstream"); const pi=add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents "+(ci+1)+" 0 R >>"); kids.push((pi+1)+" 0 R"); });
+  objs[1]="<< /Type /Pages /Kids ["+kids.join(" ")+"] /Count "+kids.length+" >>";
+  let out="%PDF-1.4\n", off=[]; objs.forEach((o,i)=>{ off.push(out.length); out+=(i+1)+" 0 obj\n"+o+"\nendobj\n"; });
+  const x=out.length; out+="xref\n0 "+(objs.length+1)+"\n0000000000 65535 f \n"+off.map(o=>String(o).padStart(10,"0")+" 00000 n \n").join("")+"trailer\n<< /Size "+(objs.length+1)+" /Root 1 0 R >>\nstartxref\n"+x+"\n%%EOF";
+  return new Blob([out],{type:"application/pdf"}); }
+$("stmtPrint").onclick=async()=>{ if(!stmtS) return; const blob=stmtPdf(stmtS), name="pay-statement.pdf";
+  try{ const f=new File([blob],name,{type:"application/pdf"}); if(navigator.canShare && navigator.canShare({files:[f]})){ await navigator.share({files:[f],title:"Pay statement"}); return; } }catch(e){ if(e&&e.name==="AbortError") return; }
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),4000); };
 $("stmtShare").onclick=async()=>{ try{ if(navigator.share) await navigator.share({title:"Pay statement",text:stmtText}); else $("stmtCopy").click(); }catch(_){} };
-$("stmtCopy").onclick=async()=>{ try{ await navigator.clipboard.writeText(stmtText); $("stmtCopy").textContent="Copied \u2713"; setTimeout(()=>$("stmtCopy").textContent="Copy text",1500); }catch(_){ alert("Couldn't copy. Use Print / PDF instead."); } };
+$("stmtCopy").onclick=async()=>{ try{ await navigator.clipboard.writeText(stmtText); $("stmtCopy").textContent="Copied \u2713"; setTimeout(()=>$("stmtCopy").textContent="Copy",1500); }catch(_){ alert("Couldn't copy. Use Print / PDF instead."); } };
 sheetDrag($("stmtBg"), ()=>$("stmtBg").classList.remove("open"));
 
 // tab bar
