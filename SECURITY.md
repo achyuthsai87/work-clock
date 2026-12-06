@@ -38,6 +38,12 @@ Anyone who can push to this repo can change the code your phone runs. Protect it
 3. Keep your Apps Script **SECRET** long and random, and never paste it into the repo or share screenshots of it.
 4. Lock your phone with a passcode / Face ID. Anyone who can unlock the phone can open any app on it.
 
+## Checked on 2026-12-06 (v.69)
+- Re-tested with hostile text (script tags, event handlers, quotes) in your name, job names, notes, payment notes, month tags, plan fields and expenses across every screen: nothing runs, and invalid month tags and plan fields are dropped on load.
+- New in this stretch and covered: payment month tags (`payFor`) are format-checked and only kept for payments that exist; planned-shift `skip`/`until`/start-date fields are format-checked; the analytics bar pop-up and new Home/Analytics cards write numbers with `textContent`.
+- The safety copy of your data (IndexedDB, same app origin) holds exactly what `localStorage` holds, so it has the same protection; no other site can read it.
+- Content-Security-Policy unchanged: no inline scripts, no `eval`, only your own origin plus Google Apps Script for sync. No third-party code or libraries, so nothing to patch. No secrets in the repo.
+
 ## Limits (honest)
 - A web app can't read other apps or "hack" your phone: iOS sandboxes it. Risks are to *this app's data*.
 - `localStorage` isn't encrypted; protection relies on the phone's own encryption and passcode.
