@@ -1138,3 +1138,5 @@ html[data-theme] #cfmBg.center .modal, #cfmBg.center .modal{border-radius:30px; 
 .mon-key .kp{background:#4f8bff; margin-left:0}
 .mon-key .kw{margin-left:6px}
 .field select{display:block; width:100%; min-height:50px; font-size:17px; padding:12px; border:1px solid var(--field-bd); border-radius:14px; font-family:inherit; color:var(--ink); background-color:var(--input-bg,transparent)}
+
+.link.mini{font-size:12px;padding:4px 0 0}

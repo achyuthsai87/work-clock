@@ -69,7 +69,7 @@
     <button type="button" id="startEdit" class="link" style="display:none;margin:2px auto 8px">Started late? Change start time</button>
     <button id="cancelShift" class="cancel-shift" style="display:none">Discard this shift</button>
     <span id="tipToday" hidden></span>
-    <div class="quickrow"><button id="tipBtn" class="link">Add tip</button><i></i><button id="manualBtn" class="link">Add shift</button></div>
+    <div class="quickrow"><button id="tipBtn" class="link">Add tip</button><i></i><button id="manualBtn" class="link">Add shift</button><i hidden></i><button id="copyYBtn" class="link" hidden>Copy yesterday</button></div>
   </div>
 
 <div class="card planbox">
@@ -280,6 +280,14 @@
     <div id="jobList"></div>
     <div class="job-hint">Your main job uses the pay rate above. Other jobs have their own rate.</div>
     <button id="jobAdd" class="link" style="margin-top:6px">+ Add a job</button>
+  </div>
+
+<div class="card">
+    <div class="pay-h">Shortcuts &amp; Calendar</div>
+    <div class="settings-row"><span>Clock in link<small>for a Shortcuts automation</small></span><button class="icon-btn" id="lnkIn">Copy</button></div>
+    <div class="settings-row"><span>Clock out link<small>opens the app and clocks out</small></span><button class="icon-btn" id="lnkOut">Copy</button></div>
+    <div class="settings-row"><span>Planned shifts<small>next 8 weeks, to your Calendar app</small></span><button class="icon-btn" id="icsBtn">Export</button></div>
+    <div class="sub" id="icsMsg" style="margin:4px 2px 0"></div>
   </div>
 
 <div class="card">

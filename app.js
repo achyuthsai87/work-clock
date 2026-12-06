@@ -101,6 +101,7 @@ function cleanCore(d){   // the user's data only (shifts + display prefs)
   const ps = new Set(); out.payments = [];
   (Array.isArray(d.payments) ? d.payments : []).slice(0, 20000).forEach(x => { const c = cleanPayment(x); if(c && !ps.has(c.id)){ ps.add(c.id); out.payments.push(c); } });
   if(d.payFor && typeof d.payFor === "object"){ const pf = {}; Object.keys(d.payFor).forEach(k => { if(ps.has(k) && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(d.payFor[k]))) pf[k] = String(d.payFor[k]); }); if(Object.keys(pf).length) out.payFor = pf; }
+  if(d.settled && typeof d.settled === "object"){ const st = {}; Object.keys(d.settled).forEach(k => { const v = Math.round(Number(d.settled[k])*100)/100; if(/^\d{4}-(0[1-9]|1[0-2])$/.test(k) && Number.isFinite(v) && v > 0 && v < 1e7) st[k] = v; }); if(Object.keys(st).length) out.settled = st; }
   return out;
 }
 function cleanEvent(e, rate){
@@ -270,6 +271,7 @@ function metaPayloads(){
   const core={jobs:db.jobs||[], jobName:db.jobName||"", plans:db.plans||[], daysOff:Object.keys(db.daysOff||{}).sort().slice(-400), wkndPct:db.wkndPct||0, taxPct:db.taxPct||0, mileRate:db.mileRate||0};
   for(const k of ["otWeek","otDay","otPct","holPct","payCycle","payAnchor"]) if(db[k]) core[k]=db[k];
   if(db.payFor && Object.keys(db.payFor).length) core.payFor=db.payFor;
+  if(db.settled && Object.keys(db.settled).length) core.settled=db.settled;
   if(db.netTrack) core.netTrack=1; if(db.holidays && Object.keys(db.holidays).length) core.holidays=Object.keys(db.holidays).sort().slice(-400);
   const out={core:JSON.stringify(core)}, by={};
   (db.expenses||[]).forEach(x=>{ const y=new Date(x.ts).getFullYear(); (by[y]=by[y]||[]).push(x); });
@@ -295,6 +297,7 @@ function mergeMeta(remote){   // sheet -> phone: add anything missing here, neve
     if(!db.wkndPct && num(core.wkndPct,300)){ db.wkndPct=num(core.wkndPct,300); n++; } if(!db.taxPct && num(core.taxPct,60)){ db.taxPct=num(core.taxPct,60); n++; } if(!db.mileRate && num(core.mileRate,10)){ db.mileRate=num(core.mileRate,10); n++; }
     for(const [k,max] of [["otWeek",168],["otDay",24],["otPct",300],["holPct",300]]) if(!db[k] && num(core[k],max)){ db[k]=num(core[k],max); n++; }
     if(!db.payCycle && ["weekly","biweekly","monthly"].includes(core.payCycle)){ db.payCycle=core.payCycle; n++; } if(!db.payAnchor && typeof core.payAnchor==="string" && DAY_RE.test(core.payAnchor)){ db.payAnchor=core.payAnchor; n++; }
+    if(core.settled && typeof core.settled==="object"){ Object.keys(core.settled).forEach(k=>{ const v=Math.round(Number(core.settled[k])*100)/100; if(/^\d{4}-(0[1-9]|1[0-2])$/.test(k) && v>0 && v<1e7 && !(db.settled&&db.settled[k])){ (db.settled=db.settled||{})[k]=v; n++; } }); }
     if(core.payFor && typeof core.payFor==="object"){ const have=new Set(pays().map(p=>p.id)); Object.keys(core.payFor).forEach(k=>{ if(have.has(k) && !(db.payFor&&db.payFor[k]) && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(core.payFor[k]))){ (db.payFor=db.payFor||{})[k]=String(core.payFor[k]); n++; } }); }
     if(!db.netTrack && core.netTrack){ db.netTrack=1; n++; }
     (Array.isArray(core.holidays)?core.holidays:[]).slice(0,400).forEach(k=>{ if(DAY_RE.test(String(k)) && !(db.holidays&&db.holidays[k])){ (db.holidays=db.holidays||{})[k]=1; n++; } });
@@ -350,6 +353,7 @@ function updateNudge(){ const el=$("backupNudge"); if(!el) return; const DAY=864
   const need=db.shifts.filter(s=>s.end).length>=3 && !synced && now-(db.lastBackup||0)>21*DAY && now-(db.nudgeAt||0)>7*DAY;
   el.hidden=!need; }
 function render(){
+  try{ updCopyY(); }catch(_){}
   if(typeof updateAvatar==="function") try{ updateAvatar(); }catch(e){}
   applyPlan();
   if(!openShift()) hideFs();
@@ -651,6 +655,7 @@ function paidByMonth(f){ f=f||jobFilter;
     if(amt>0.004) left.push(amt); });
   const order=Object.keys(cap).sort();
   left.forEach(a=>{ for(const k of order){ if(a<=0.004) break; const t=Math.min(a,Math.max(0,cap[k]-paid[k])); paid[k]+=t; a-=t; } });
+  if(f==="all"||!hasJobs()) Object.keys(db.settled||{}).forEach(k=>{ if(cap[k]!==undefined) paid[k]=Math.min(cap[k],paid[k]+db.settled[k]); });
   return paid;
 }
 function drawChart(){
@@ -1541,8 +1546,12 @@ $("planBtn").onclick=()=>{ const pls=db.plans||[];
 document.querySelectorAll("#planDays button").forEach(b=>b.onclick=()=>b.classList.toggle("on"));
 $("planCancel").onclick=closePlan;
 $("planBg").addEventListener("click",e=>{ if(e.target===$("planBg")) closePlan(); });
+function choose3(title,msg,top,mid,low){ return new Promise(res=>{ const done=v=>{ $("delBg").classList.remove("open"); res(v); };
+  $("delH").textContent=title; $("delMsg").textContent=msg; $("delFuture").textContent=top; $("delOne").textContent=mid||""; $("delOne").hidden=!mid; $("delNo").textContent=low;
+  $("delFuture").onclick=()=>done("top"); $("delOne").onclick=()=>done("mid"); $("delNo").onclick=()=>done("low"); $("delBg").onclick=e=>{ if(e.target===$("delBg")) done("low"); };
+  $("delBg").classList.add("open"); }); }
 function delAsk(dk){ return new Promise(res=>{ const done=v=>{ $("delBg").classList.remove("open"); res(v); };
-  $("delMsg").textContent="This is a weekly shift. What do you want to remove?";
+  $("delH").textContent="Remove weekly shift"; $("delOne").hidden=false; $("delNo").textContent="Cancel"; $("delMsg").textContent="This is a weekly shift. What do you want to remove?";
   $("delOne").textContent="Just "+fmtDay(new Date(dk+"T12:00:00").getTime()); $("delFuture").textContent="This and all future "+["Sundays","Mondays","Tuesdays","Wednesdays","Thursdays","Fridays","Saturdays"][new Date(dk+"T12:00:00").getDay()];
   $("delOne").onclick=()=>done("one"); $("delFuture").onclick=()=>done("future"); $("delNo").onclick=()=>done("cancel"); $("delBg").onclick=e=>{ if(e.target===$("delBg")) done("cancel"); };
   $("delBg").classList.add("open"); }); }
@@ -1573,8 +1582,35 @@ $("planSave").onclick=async()=>{
   db.plans=(db.plans||[]).filter(p=>p.id!==plan.id); db.plans.push(plan);
   save(); closePlan(); render(); queueMeta(); };
 sheetDrag($("planBg"), closePlan);
-setInterval(()=>{ if(!document.hidden){ if(applyPlan()) render(); showMissed(); } }, 20000);
-document.addEventListener("visibilitychange",()=>{ if(!document.hidden){ if(applyPlan()) render(); setTimeout(showMissed,400); } });
+setInterval(()=>{ if(!document.hidden){ if(applyPlan()) render(); showMissed(); checkForgot(); } }, 20000);
+// links for the Shortcuts app: <app address>?clock=in / ?clock=out
+{ const q=new URLSearchParams(location.search).get("clock");
+  if(q==="in"||q==="out"){ try{ history.replaceState(null,"",location.pathname); }catch(_){}
+    setTimeout(()=>{ if((q==="in")===!openShift()) $("clockBtn").onclick(); },700); } }
+const appLink=m=>location.origin+location.pathname+"?clock="+m;
+function copyText(t,btn){ const old=btn.textContent; const ok=()=>{ btn.textContent="Copied \u2713"; setTimeout(()=>btn.textContent=old,1500); };
+  try{ navigator.clipboard.writeText(t).then(ok,()=>prompt("Copy this link",t)); }catch(_){ prompt("Copy this link",t); } }
+$("lnkIn").onclick=()=>copyText(appLink("in"),$("lnkIn")); $("lnkOut").onclick=()=>copyText(appLink("out"),$("lnkOut"));
+// planned shifts -> a calendar file (.ics) the iPhone Calendar app can import, next 8 weeks
+$("icsBtn").onclick=()=>{ const out=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Work Clock//EN","CALSCALE:GREGORIAN"], pad=n=>String(n).padStart(2,"0");
+  const fmt=ts=>{ const d=new Date(ts); return d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+"T"+pad(d.getHours())+pad(d.getMinutes())+"00"; };
+  const stamp=new Date().toISOString().replace(/[-:]/g,"").slice(0,15)+"Z"; let n=0; const base=new Date(); base.setHours(0,0,0,0);
+  for(let i=0;i<56;i++){ const d=new Date(base); d.setDate(d.getDate()+i);
+    plansOn(d).forEach(p=>{ const t=planTimes(p,d); if(t.E<Date.now()) return; n++;
+      out.push("BEGIN:VEVENT","UID:wc-"+p.id+"-"+dayKey(d.getTime())+"@workclock","DTSTAMP:"+stamp,"DTSTART:"+fmt(t.S),"DTEND:"+fmt(t.E),"SUMMARY:"+(hasJobs()?jobName(p.job):"Work"),"END:VEVENT"); }); }
+  if(!n){ $("icsMsg").textContent="No planned shifts coming up. Plan some first."; return; }
+  out.push("END:VCALENDAR"); download("work-shifts.ics",out.join("\r\n"),"text/calendar"); $("icsMsg").textContent=n+" shifts exported. Open the file to add them to Calendar."; };
+// copy yesterday's (most recent earlier day's) shift to today in one tap
+function copyYTarget(){ const t0=new Date(); t0.setHours(0,0,0,0); const tk=dayKey(Date.now());
+  if(openShift() || db.shifts.some(s=>dayKey(s.start)===tk)) return null;
+  const y=new Date(t0); y.setDate(y.getDate()-1); const yk=dayKey(y.getTime());
+  return db.shifts.filter(s=>s.end && dayKey(s.start)===yk && jobOk(s,homeJob)).sort((a,b)=>a.start-b.start)[0]||null; }
+function updCopyY(){ const b=$("copyYBtn"), s=copyYTarget(); b.hidden=!s; b.previousElementSibling.hidden=!s; }
+$("copyYBtn").onclick=async()=>{ const s=copyYTarget(); if(!s) return; const day=new Date(); const a=new Date(s.start), e=new Date(s.end);
+  const ns=new Date(day); ns.setHours(a.getHours(),a.getMinutes(),0,0); const dur=s.end-s.start; const ne=ns.getTime()+dur;
+  if(!await askConfirm("Copy yesterday's shift?", "Add "+fmtTime(ns.getTime())+" to "+fmtTime(ne)+" today.", "Add shift")) return;
+  const x=mkShift(ns.getTime(), ne, s.job); if(s.brk!=null){ x.brk=s.brk; if(s.bp) x.bp=s.bp; } db.shifts.push(x); save(); render(); queueSync({action:"upsert", shift:shiftPayload(x)}); };
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden){ if(applyPlan()) render(); setTimeout(showMissed,400); setTimeout(checkForgot,900); } });
 $("fsOut").onclick=()=>{ Promise.resolve($("clockBtn").onclick()).then(()=>{ if(!openShift()) hideFs(); }); };
 function minimiseFs(){ const el=$("fsClock"); if(el.hidden) return; document.body.classList.remove("fs-open"); el.classList.add("dragging"); el.style.transition="transform .32s cubic-bezier(.3,.8,.3,1)"; el.style.transform="translateY(-104%)"; setTimeout(hideFs,320); }
 $("fsMin").onclick=minimiseFs;
@@ -1687,6 +1723,24 @@ $("clockBtn").onclick=async(ev,skipAsk)=>{
     return; }
   doClock();
 };
+// forgot to clock out: still running well past the planned end (or past 12h with no plan)
+let forgotBusy=false, forgotSnooze={id:null,until:0};
+async function checkForgot(){
+  const o=openShift(); if(!o||forgotBusy||document.hidden||document.querySelector(".modal-bg.open")) return;
+  const now=Date.now(), t=planOf(o);
+  if(!(t ? now>t.E+2*3600000 : now-o.start>12*3600000)) return;
+  if(forgotSnooze.id===o.id && now<forgotSnooze.until) return;
+  forgotBusy=true;
+  const worked=hrs({start:o.start,end:now,brk:o.brk,bp:o.bp});
+  const c=await choose3("Still clocked in?", "You've been clocked in since "+fmtTime(o.start)+" ("+worked.toFixed(1)+"h)."+(t?" Your planned shift ended at "+fmtTime(t.E)+".":""),
+    t?"Clock out at "+fmtTime(t.E):"Clock out and set the time", t?"Clock out and set the time":"", "I'm still working");
+  forgotBusy=false;
+  if(c==="low"){ forgotSnooze={id:o.id, until:Date.now()+3*3600000}; return; }
+  const cur=openShift(); if(!cur||cur.id!==o.id) return;
+  doClock();
+  if(c==="top" && t){ cur.end=t.E; save(); render(); queueSync({action:"upsert", shift:shiftPayload(cur)}); $("toastTxt").textContent="Clocked out at "+fmtTime(cur.end)+"."; }
+  else setTimeout(()=>$("toastBtn").onclick(),150);
+}
 $("cancelShift").onclick=async()=>{ if(await askConfirm("Discard this shift?","The shift you're clocked into will be thrown away, not saved.","Discard",true)){
   const gone=openShift(); db.shifts=db.shifts.filter(s=>s.end); save(); render(); hideFs();
   if(gone) showUndo("Shift discarded.", ()=>{ if(!openShift()){ db.shifts.push(gone); save(); render(); } }); }};
@@ -1860,7 +1914,7 @@ $("csvBtn").onclick=()=>{
   });
   download("workclock.csv",csv,"text/csv");
 };
-$("jsonBtn").onclick=()=>{ db.lastBackup=Date.now(); save(); updateNudge(); }; $("jsonBtn").addEventListener("click",()=>download("workclock-backup.json",JSON.stringify({rate:db.rate, theme:db.theme, anaPeriod:db.anaPeriod, payday:db.payday, breakMin:db.breakMin, breakAfter:db.breakAfter, shifts:db.shifts, payments:db.payments||[], payFor:db.payFor, jobs:db.jobs, jobName:db.jobName, wkndPct:db.wkndPct, taxPct:db.taxPct, mileRate:db.mileRate, otWeek:db.otWeek, otDay:db.otDay, otPct:db.otPct, holPct:db.holPct, holidays:db.holidays, netTrack:db.netTrack, payCycle:db.payCycle, payAnchor:db.payAnchor, plans:db.plans, daysOff:db.daysOff, expenses:db.expenses},null,2),"application/json"));  // never includes sync URL/secret
+$("jsonBtn").onclick=()=>{ db.lastBackup=Date.now(); save(); updateNudge(); }; $("jsonBtn").addEventListener("click",()=>download("workclock-backup.json",JSON.stringify({rate:db.rate, theme:db.theme, anaPeriod:db.anaPeriod, payday:db.payday, breakMin:db.breakMin, breakAfter:db.breakAfter, shifts:db.shifts, payments:db.payments||[], payFor:db.payFor, settled:db.settled, jobs:db.jobs, jobName:db.jobName, wkndPct:db.wkndPct, taxPct:db.taxPct, mileRate:db.mileRate, otWeek:db.otWeek, otDay:db.otDay, otPct:db.otPct, holPct:db.holPct, holidays:db.holidays, netTrack:db.netTrack, payCycle:db.payCycle, payAnchor:db.payAnchor, plans:db.plans, daysOff:db.daysOff, expenses:db.expenses},null,2),"application/json"));  // never includes sync URL/secret
 $("importBtn").onclick=()=>$("importFile").click();
 $("importFile").addEventListener("change",e=>{
   const f=e.target.files[0]; if(!f) return;
@@ -2038,7 +2092,7 @@ async function autoSync(){ const c=syncCfg(); if(!c.enabled||!c.url||!navigator.
   progFinish(); updateSyncStatus(); }
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden) autoSync(); });
 // app updates without deleting the app
-const APP_VERSION="2026.12.04.69";
+const APP_VERSION="2026.12.06.70";
 $("appVer").textContent=APP_VERSION;
 $("updateBtn").onclick=async()=>{ $("updateBtn").textContent="Updating…";
   try{ const regs=await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r=>r.unregister()));
@@ -2240,7 +2294,7 @@ sheetDrag($("expBg"), closeExp);
 function renderPay(){
   { const on=hasJobs(); $("payJobRow").hidden=!on; if(!on) payJob="all"; else { if(payJob!=="all"&&payJob!=="main"&&!(db.jobs||[]).some(j=>j.id===payJob)) payJob="all"; jobChips($("payChips"), payJob, v=>{ payJob=v; renderPay(); }, {all:true, main:"main", left:true}); } }
   const done=db.shifts.filter(s=>s.end && jobOk(s,payJob)), P=pays().filter(p=>payOk(p,payJob));
-  const earned=done.reduce((a,s)=>a+pay(s),0), recv=P.reduce((a,p)=>a+credit(p),0), owed=Math.round((earned-recv)*100)/100, took=P.reduce((a,p)=>a+p.amount,0), held=Math.round((recv-took)*100)/100;
+  const earned=done.reduce((a,s)=>a+pay(s),0), recv=P.reduce((a,p)=>a+credit(p),0), forg=(payJob==="all"||!hasJobs())?Object.keys(db.settled||{}).reduce((a,k)=>a+(done.some(s=>monthKey(s.start)===k)?db.settled[k]:0),0):0, owed=Math.round((earned-recv-forg)*100)/100, took=P.reduce((a,p)=>a+p.amount,0), held=Math.round((recv-took)*100)/100;
   $("payEarned").textContent=money(earned); $("payRecv").textContent=money(recv);
   { const h=$("payHeld"); h.hidden=!(db.netTrack && held>0.004); if(!h.hidden) h.textContent="Take-home so far "+money(took)+" \u00b7 "+money(held)+" held back before it reached you"; }
   const big=$("payOwed"); big.textContent=money(Math.abs(owed)); big.className="pay-big "+(owed>0.004?"owe":"ok");
@@ -2268,8 +2322,14 @@ function renderPay(){
     const r=document.createElement("div"), a=document.createElement("div"), b=document.createElement("div"), t=document.createElement("b"), s=document.createElement("small"), c=document.createElement("span");
     r.className="prow"; t.textContent=monthLabel(x.k); s.textContent="earned "+money(x.e)+" \u00b7 paid "+money(x.r);
     a.appendChild(t); a.appendChild(document.createElement("br")); a.appendChild(s);
-    c.className="chip2 "+(x.bal>0.004?"bad":"good"); c.textContent = x.bal>0.004 ? "Still owed "+money(x.bal) : "Paid \u2713";
-    b.appendChild(c); r.appendChild(a); r.appendChild(b); box.appendChild(r); });
+    c.className="chip2 "+(x.bal>0.004?"bad":"good"); c.textContent = x.bal>0.004 ? "Still owed "+money(x.bal) : (db.settled&&db.settled[x.k] ? "Settled \u2713" : "Paid \u2713");
+    b.appendChild(c);
+    if((payJob==="all"||!hasJobs()) && (x.bal>0.004 || (db.settled&&db.settled[x.k]))){ const q=document.createElement("button"); q.type="button"; q.className="link mini"; const sett=!(x.bal>0.004);
+      q.textContent=sett?"Undo settled":"Mark paid in full";
+      q.onclick=async()=>{ if(sett){ delete db.settled[x.k]; if(!Object.keys(db.settled).length) delete db.settled; }
+        else { if(!await askConfirm("Mark "+monthLabel(x.k)+" as paid in full?", "The "+money(x.bal)+" still showing is counted as settled, not owed. You can undo this.", "Mark paid")) return; (db.settled=db.settled||{})[x.k]=Math.round(((db.settled[x.k]||0)+x.bal)*100)/100; }
+        save(); render(); queueMeta(); };
+      b.appendChild(document.createElement("br")); b.appendChild(q); } r.appendChild(a); r.appendChild(b); box.appendChild(r); });
   // payments list
   const lb=$("payList"); lb.textContent="";
   const sorted=P.slice().sort((a,b)=>b.ts-a.ts);
