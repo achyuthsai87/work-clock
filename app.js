@@ -2092,7 +2092,7 @@ async function autoSync(){ const c=syncCfg(); if(!c.enabled||!c.url||!navigator.
   progFinish(); updateSyncStatus(); }
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden) autoSync(); });
 // app updates without deleting the app
-const APP_VERSION="2026.12.06.71";
+const APP_VERSION="2026.12.06.72";
 $("appVer").textContent=APP_VERSION;
 $("updateBtn").onclick=async()=>{ $("updateBtn").textContent="Updating…";
   try{ const regs=await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r=>r.unregister()));
@@ -2403,7 +2403,7 @@ $("paySave").onclick=()=>{
 };
 
 // ---------- Pay statement (for the owner): shifts, wages, tips, payments and the balance ----------
-function buildStatement(fromTs, toTs, jf){
+function buildStatement(fromTs, toTs, jf, withTips){
   jf=jf||"all"; const done=db.shifts.filter(s=>s.end && jobOk(s,jf)).sort((a,b)=>a.start-b.start);
   const inR=done.filter(s=>s.start>=fromTs && s.start<=toTs);
   const hours=inR.reduce((a,s)=>a+hrs(s),0), wages=inR.reduce((a,s)=>a+pay(s),0);
@@ -2411,12 +2411,14 @@ function buildStatement(fromTs, toTs, jf){
   const paidTo=pays().filter(p=>payOk(p,jf) && p.ts<=toTs).reduce((a,p)=>a+credit(p),0);
   const payIn=pays().filter(p=>payOk(p,jf) && p.ts>=fromTs && p.ts<=toTs).sort((a,b)=>a.ts-b.ts);
   const forg=(jf==="all"||!hasJobs())?Object.keys(db.settled||{}).reduce((a,k)=>a+(done.some(s=>s.start<=toTs && monthKey(s.start)===k)?db.settled[k]:0),0):0;
-  return {inR, hours, wages, earnedTo, paidTo, forg, owed:Math.round((earnedTo-paidTo-forg)*100)/100, payIn, fromTs, toTs, jf, jobLabel:(hasJobs()&&jf!=="all")?jobName(jf==="main"?"":jf):""};
+  const tips=inR.reduce((a,s)=>a+tipOf(s),0);
+  return {inR, hours, wages, withTips:!!withTips, tips, earnedTo, paidTo, forg, owed:Math.round((earnedTo-paidTo-forg)*100)/100, payIn, fromTs, toTs, jf, jobLabel:(hasJobs()&&jf!=="all")?jobName(jf==="main"?"":jf):""};
 }
 function statementText(S){
   const L=["Pay statement"+(S.jobLabel?" \u2013 "+S.jobLabel:"")+" "+fmtDate(S.fromTs)+" to "+fmtDate(S.toTs), ""];
-  S.inR.forEach(s=>L.push(fmtDate(s.start)+"  "+fmtTime(s.start)+" - "+fmtTime(s.end)+"  "+hrs(s).toFixed(2)+"h @ "+money(rateOf(s))+"  "+money(pay(s))));
+  S.inR.forEach(s=>L.push(fmtDate(s.start)+"  "+fmtTime(s.start)+" - "+fmtTime(s.end)+"  "+hrs(s).toFixed(2)+"h @ "+money(rateOf(s))+"  "+money(pay(s))+(S.withTips&&tipOf(s)?"  + tip "+money(tipOf(s)):"")));
   L.push("", "Hours: "+S.hours.toFixed(2), "Wages: "+money(S.wages));
+  if(S.withTips) L.push("Tips: "+money(S.tips), "Wages + tips: "+money(S.wages+S.tips));
   if(S.payIn.length){ L.push("", "Payments received:"); S.payIn.forEach(p=>L.push(fmtDate(p.ts)+"  "+money(credit(p))+(db.netTrack&&p.gross!=null?" (take-home "+money(p.amount)+")":"")+(p.note?"  "+p.note:""))); }
   L.push("", "Wages earned through "+fmtDate(S.toTs)+": "+money(S.earnedTo), "Paid through "+fmtDate(S.toTs)+": "+money(S.paidTo),...(S.forg>0.004?["Settled by agreement: "+money(S.forg)]:[]), S.owed>0.004?"Balance owed: "+money(S.owed):S.owed<-0.004?"Paid ahead: "+money(-S.owed):"Balance: paid in full");
   return L.join("\n");
@@ -2428,12 +2430,12 @@ function showStatement(S){
   const el=(tag,txt,cls)=>{ const e=document.createElement(tag); if(txt!=null) e.textContent=txt; if(cls) e.className=cls; return e; };
   pg.appendChild(el("h1","Pay statement"+(S.jobLabel?" \u2013 "+S.jobLabel:"")));
   pg.appendChild(el("div",fmtDate(S.fromTs)+" \u2013 "+fmtDate(S.toTs)+"","muted"));
-  const tb=el("table"), hd=el("tr"); ["Date","In","Out","Hours","Rate","Wages"].forEach(h=>hd.appendChild(el("th",h))); tb.appendChild(hd);
-  S.inR.forEach(s=>{ const r=el("tr"); [fmtDate(s.start),fmtTime(s.start),fmtTime(s.end),hrs(s).toFixed(2),money(rateOf(s))+"/hr",money(pay(s))].forEach(v=>r.appendChild(el("td",v))); tb.appendChild(r); });
-  if(!S.inR.length){ const r=el("tr"), c=el("td","No shifts in this period"); c.colSpan=6; r.appendChild(c); tb.appendChild(r); }
+  const tb=el("table"), hd=el("tr"); ["Date","In","Out","Hours","Rate","Wages"].concat(S.withTips?["Tips"]:[]).forEach(h=>hd.appendChild(el("th",h))); tb.appendChild(hd);
+  S.inR.forEach(s=>{ const r=el("tr"); [fmtDate(s.start),fmtTime(s.start),fmtTime(s.end),hrs(s).toFixed(2),money(rateOf(s))+"/hr",money(pay(s))].concat(S.withTips?[tipOf(s)?money(tipOf(s)):"\u2013"]:[]).forEach(v=>r.appendChild(el("td",v))); tb.appendChild(r); });
+  if(!S.inR.length){ const r=el("tr"), c=el("td","No shifts in this period"); c.colSpan=S.withTips?7:6; r.appendChild(c); tb.appendChild(r); }
   pg.appendChild(tb);
   const sum=(l,v,b)=>{ const r=el("div",null,"srow"+(b?" b":"")); r.appendChild(el("span",l)); r.appendChild(el("span",v)); pg.appendChild(r); };
-  sum("Hours",S.hours.toFixed(2)); sum("Wages",money(S.wages));
+  sum("Hours",S.hours.toFixed(2)); sum("Wages",money(S.wages)); if(S.withTips){ sum("Tips",money(S.tips)); sum("Wages + tips",money(S.wages+S.tips),true); }
   if(S.payIn.length){ pg.appendChild(el("h2","Payments received")); S.payIn.forEach(p=>sum(fmtDate(p.ts)+(db.netTrack&&p.gross!=null?" \u00b7 take-home "+money(p.amount):"")+(p.note?" \u00b7 "+p.note:""),money(credit(p)))); }
   pg.appendChild(el("h2","Balance as of "+fmtDate(S.toTs)));
   sum("Wages earned (all shifts through this date)",money(S.earnedTo)); sum("Paid (all payments through this date)",money(S.paidTo)); if(S.forg>0.004) sum("Settled by agreement",money(S.forg));
@@ -2454,7 +2456,7 @@ $("stmtBg").addEventListener("click",e=>{ if(e.target===$("stmtBg")) $("stmtBg")
 $("stmtGo").onclick=()=>{
   const f=$("stmtFrom").value, t=$("stmtTo").value; if(!f||!t){ alert("Pick both dates."); return; }
   const a=new Date(f+"T00:00:00").getTime(), b=new Date(t+"T23:59:59").getTime(); if(!(b>=a)){ alert("The end date is before the start date."); return; }
-  $("stmtBg").classList.remove("open"); showStatement(buildStatement(a,b,hasJobs()?$("stmtJob").value:"all"));
+  $("stmtBg").classList.remove("open"); showStatement(buildStatement(a,b,hasJobs()?$("stmtJob").value:"all",$("stmtTips").checked));
 };
 $("stmtClose").onclick=closeStmt;
 $("stmtPrint").onclick=()=>window.print();
