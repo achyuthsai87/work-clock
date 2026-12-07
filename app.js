@@ -251,7 +251,8 @@ function applyPlan(){
   let changed=false; const now=Date.now();
   db.shifts.forEach(s=>{ if(s.end==null && s.autoEnd && now>=s.autoEnd){ s.end=s.autoEnd; delete s.autoEnd; changed=true; queueSync({action:"upsert", shift:shiftPayload(s)}); } });
   const plans=db.plans||[]; if(plans.length){   // planned shifts never start the clock by themselves; finished one-day plans are tidied away once you've answered for them
-    const drop=plans.filter(p=>(p.until && p.until<dayKey(now)) || p.once && !p.days && p.once<dayKey(now) && db.planDone && db.planDone[p.id+":"+p.once]).map(p=>p.id);
+    const old14=dayKey(now-14*86400000);
+    const drop=plans.filter(p=>(p.once && !p.days && p.once<old14) || (p.until && p.until<dayKey(now)) || p.once && !p.days && p.once<dayKey(now) && db.planDone && db.planDone[p.id+":"+p.once]).map(p=>p.id);
     if(drop.length){ db.plans=plans.filter(p=>!drop.includes(p.id)); if(!db.plans.length) delete db.plans; changed=true; }
   }
   if(changed) save(); return changed;
@@ -397,7 +398,7 @@ function render(){
   $("heroEarn").textContent = money(et);
   $("tipToday").textContent = tt>0 ? "Tips today "+money(tt) : "No tips logged today";
   $("heroSub").textContent = th>0 ? th.toFixed(2)+"h worked today"+(tt>0?" · + "+money(tt)+" tips":"") : "No shifts yet today — tap Clock In below";
-  { const line=$("planLine"), pls=db.plans||[]; const dn=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+  { const line=$("planLine"), tk0=dayKey(Date.now()), pls=(db.plans||[]).filter(p=>p.days||!p.once||p.once>=tk0);   // finished one-day plans no longer count here const dn=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
     const f=t=>{ const [hh,mm]=t.split(":").map(Number); const d=new Date(); d.setHours(hh,mm,0,0); return fmtTime(d.getTime()); };
     if(pls.length===1){ const pl=pls[0];
       line.textContent=f(pl.start)+" – "+f(pl.end)+" · "+(pl.days?"weekly "+[1,2,3,4,5,6,0].filter(x=>pl.days.includes(x)).map(x=>dn[x]).join(" ")+(pl.once&&pl.once>dayKey(Date.now())?" from "+fmtDay(new Date(pl.once+"T12:00:00").getTime()):""):(pl.once===dayKey(Date.now())?"today":fmtDay(new Date(pl.once+"T12:00:00").getTime())));
@@ -2106,7 +2107,7 @@ async function autoSync(){ const c=syncCfg(); if(!c.enabled||!c.url||!navigator.
   progFinish(); updateSyncStatus(); }
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden) autoSync(); });
 // app updates without deleting the app
-const APP_VERSION="2026.12.06.75";
+const APP_VERSION="2026.12.07.76";
 $("appVer").textContent=APP_VERSION;
 $("updateBtn").onclick=async()=>{ $("updateBtn").textContent="Updating…";
   try{ const regs=await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r=>r.unregister()));

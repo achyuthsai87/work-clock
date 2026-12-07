@@ -1150,3 +1150,6 @@ html[data-theme] #cfmBg.center .modal, #cfmBg.center .modal{border-radius:30px; 
 .tgl input:checked+i::after{transform:translateX(20px)}
 
 .stmt-bar .btn{white-space:nowrap;font-size:15px}
+
+#wkStats{display:grid;grid-template-columns:repeat(3,1fr)!important}
+#wkStats .stat .val{font-size:16px}
